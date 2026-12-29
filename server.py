@@ -153,7 +153,7 @@ PAGE = r"""
 .chat-header{min-height:75px;background:#10243e;border-bottom:1px solid #203c5e;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;font-size:18px}
 .call-buttons{display:flex;gap:8px;flex-wrap:wrap}.call-buttons button,.call-actions button,.new-group{border:0;border-radius:22px;padding:10px 13px;color:white;cursor:pointer;background:#1769aa}
 .new-group{margin:8px 12px 3px;background:#1684df;border-radius:10px}
-.call-buttons button:disabled{opacity:.4;cursor:not-allowed}.chat-content{flex:1;padding:20px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;background:radial-gradient(circle at center,#10243e 0%,#071426 80%)}
+.call-buttons button:disabled{opacity:.4;cursor:not-allowed}.leave-group{display:none;border:0;border-radius:20px;padding:9px 13px;background:#b3261e;color:white;cursor:pointer;font-size:13px}.chat-content{flex:1;padding:20px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;background:radial-gradient(circle at center,#10243e 0%,#071426 80%)}
 .message{padding:12px 16px;max-width:75%;border-radius:15px;line-height:1.7;overflow-wrap:anywhere}.mine{align-self:flex-start;background:#1769aa;border-bottom-left-radius:3px}.theirs{align-self:flex-end;background:#203a58;border-bottom-right-radius:3px}
 .message small{display:block;color:#c2d9f0;font-size:10px;margin-top:5px}.welcome{margin:auto;text-align:center;color:#8db9e8;font-size:19px}
 .input-area{padding:15px;display:flex;gap:10px;background:#10243e}.input-area input{flex:1;min-width:0;padding:14px;border:1px solid #31577e;border-radius:25px;background:#071426;color:white;outline:none;font-size:15px}
@@ -175,7 +175,7 @@ PAGE = r"""
 <div class="section-title">👨‍👩‍👧‍👦 المجموعات</div><div class="friends" id="groups">لا توجد مجموعات</div>
 </aside>
 <main class="chat"><div class="chat-header"><div id="chatHeader">اختر مستخدماً أو مجموعة لبدء المحادثة</div>
-<div class="call-buttons"><button id="audioCallButton" onclick="startCall('audio')" disabled>📞 صوت</button><button id="videoCallButton" onclick="startCall('video')" disabled>📹 فيديو</button></div></div>
+<div class="call-buttons"><button id="leaveGroupButton" class="leave-group" onclick="leaveGroup()">🚪 مغادرة المجموعة</button><button id="audioCallButton" onclick="startCall('audio')" disabled>📞 صوت</button><button id="videoCallButton" onclick="startCall('video')" disabled>📹 فيديو</button></div></div>
 <div class="call-panel" id="callPanel"><div class="call-status" id="callStatus">المكالمة</div><div class="video-area"><video id="remoteVideo" autoplay playsinline></video><video id="localVideo" autoplay muted playsinline></video></div>
 <div class="call-actions"><button onclick="toggleMicrophone()">🎙️ كتم/فتح الصوت</button><button onclick="toggleCamera()">📷 تشغيل/إيقاف الكاميرا</button><button class="end" onclick="endCall()">إنهاء المكالمة</button></div></div>
 <div class="call-panel" id="incomingPanel"><div class="call-status" id="incomingText">اتصال وارد</div><div class="call-actions"><button class="accept" onclick="acceptCall()">رد</button><button class="reject" onclick="rejectCall()">رفض</button></div></div>
@@ -261,6 +261,7 @@ async function loadFriends(){
 }
 function openChat(name,item){
  selectedFriend=name;selectedGroup=null;
+ document.getElementById("leaveGroupButton").style.display="none";
  document.querySelectorAll(".friend").forEach(f=>f.classList.remove("active"));item.classList.add("active");
  document.getElementById("chatHeader").textContent="👤 المحادثة مع "+name;
  document.getElementById("messageInput").disabled=false;document.getElementById("sendButton").disabled=false;
@@ -306,11 +307,33 @@ async function loadGroups(){
 }
 function openGroup(group,item){
  selectedGroup=group;selectedFriend="";
+ document.getElementById("leaveGroupButton").style.display="inline-block";
  document.querySelectorAll(".friend").forEach(f=>f.classList.remove("active"));item.classList.add("active");
  document.getElementById("chatHeader").textContent="👥 "+group.name+" • "+group.member_count+" أعضاء";
  document.getElementById("messageInput").disabled=false;document.getElementById("sendButton").disabled=false;
  document.getElementById("audioCallButton").disabled=true;document.getElementById("videoCallButton").disabled=true;
  loadGroupMessages();
+}
+async function leaveGroup(){
+ if(!selectedGroup)return;
+ const groupId=selectedGroup.id;
+ const groupName=selectedGroup.name;
+ if(!confirm("هل تريد مغادرة مجموعة «"+groupName+"»؟ لن تتمكن من رؤية رسائلها بعد المغادرة إلا إذا أُضيفت مجدداً."))return;
+ try{
+  const r=await fetch("/api/groups/"+groupId+"/leave",{method:"POST"});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok)return alert(data.error||"تعذرت مغادرة المجموعة.");
+  selectedGroup=null;
+  document.getElementById("leaveGroupButton").style.display="none";
+  document.getElementById("chatHeader").textContent="اختر مستخدماً أو مجموعة لبدء المحادثة";
+  document.getElementById("messageInput").disabled=true;
+  document.getElementById("sendButton").disabled=true;
+  document.getElementById("audioCallButton").disabled=true;
+  document.getElementById("videoCallButton").disabled=true;
+  document.getElementById("chatContent").innerHTML='<div class="welcome">غادرت المجموعة بنجاح 💙</div>';
+  await loadGroups();
+  alert(data.deleted?"غادرت المجموعة، وتم حذفها لأنها لم تعد تضم أعضاء.":"تمت مغادرة المجموعة بنجاح.");
+ }catch(e){alert("تعذر الاتصال بالخادم. حاول مرة أخرى.");}
 }
 async function loadGroupMessages(){
  if(!selectedGroup)return;
@@ -526,6 +549,32 @@ def groups_api():
             )
         db.commit()
     return jsonify({"success": True, "group_id": group_id}), 201
+
+
+@app.route("/api/groups/<int:group_id>/leave", methods=["POST"])
+@login_required
+def leave_group_api(group_id):
+    username = session["username"]
+    with get_db() as db:
+        membership = db.execute(
+            "SELECT 1 FROM group_members WHERE group_id=%s AND username=%s",
+            (group_id, username)
+        ).fetchone()
+        if not membership:
+            return jsonify({"error": "أنت لست عضواً في هذه المجموعة."}), 403
+        db.execute(
+            "DELETE FROM group_members WHERE group_id=%s AND username=%s",
+            (group_id, username)
+        )
+        remaining = db.execute(
+            "SELECT COUNT(*)::int AS count FROM group_members WHERE group_id=%s",
+            (group_id,)
+        ).fetchone()["count"]
+        deleted = remaining == 0
+        if deleted:
+            db.execute("DELETE FROM chat_groups WHERE id=%s", (group_id,))
+        db.commit()
+    return jsonify({"success": True, "deleted": deleted})
 
 
 def is_group_member(db, group_id, username):
