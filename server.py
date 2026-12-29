@@ -890,7 +890,7 @@ group_call_members = {}
 group_call_types = {}
 
 
-def is_group_member(group_id, username):
+def socket_is_group_member(group_id, username):
     with get_db() as db:
         return db.execute("SELECT 1 FROM group_members WHERE group_id=%s AND username=%s", (group_id, username)).fetchone() is not None
 
@@ -903,7 +903,7 @@ def group_call_join(data):
         group_id = int(data.get("group_id"))
     except (TypeError, ValueError):
         return emit("group_call_error", {"error": "رقم المجموعة غير صحيح."})
-    if not username or not is_group_member(group_id, username):
+    if not username or not socket_is_group_member(group_id, username):
         return emit("group_call_error", {"error": "يجب أن تكون عضواً في المجموعة للانضمام."})
     members = group_call_members.setdefault(group_id, set())
     call_type = "video" if data.get("call_type") == "video" else "audio"
@@ -930,7 +930,7 @@ def group_call_signal(data):
     target = str(data.get("to", "")).strip()
     if not username or username not in group_call_members.get(group_id, set()) or target not in group_call_members.get(group_id, set()):
         return
-    if not is_group_member(group_id, username) or not is_group_member(group_id, target):
+    if not socket_is_group_member(group_id, username) or not socket_is_group_member(group_id, target):
         return
     socketio.emit("group_call_signal", {"group_id": group_id, "from": username, "kind": data.get("kind"), "description": data.get("description"), "candidate": data.get("candidate")}, room=target)
 
