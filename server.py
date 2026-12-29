@@ -40,7 +40,7 @@ def init_db():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
-                db.execute("""
+        db.execute("""
             ALTER TABLE users
             ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE
         """)
