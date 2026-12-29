@@ -554,6 +554,7 @@ def login():
             if row and hmac.compare_digest(hash_password(password, row["salt"]), row["password"]):
                 session.clear()
                 session["username"] = username
+                session["is_admin"] = (username.lower() == "ismail")
                 session.permanent = True
                 return redirect(url_for("home"))
         except Exception:
