@@ -176,8 +176,8 @@ PAGE = r"""
 <div class="section-title">👨‍👩‍👧‍👦 المجموعات</div><div class="friends" id="groups">لا توجد مجموعات</div>
 </aside>
 <main class="chat"><div class="chat-header"><div id="chatHeader">اختر مستخدماً أو مجموعة لبدء المحادثة</div>
-<div class="call-buttons"><button id="manageGroupButton" class="manage-group" onclick="showMembers()">⚙️ إدارة الأعضاء</button><button id="leaveGroupButton" class="leave-group" onclick="leaveGroup()">🚪 مغادرة المجموعة</button><button id="audioCallButton" onclick="startCall('audio')" disabled>📞 صوت</button><button id="videoCallButton" onclick="startCall('video')" disabled>📹 فيديو</button></div></div>
-<div class="call-panel" id="callPanel"><div class="call-status" id="callStatus">المكالمة</div><div class="video-area"><video id="remoteVideo" autoplay playsinline></video><video id="localVideo" autoplay muted playsinline></video></div>
+<div class="call-buttons"><button id="manageGroupButton" class="manage-group" onclick="showMembers()">⚙️ إدارة الأعضاء</button><button id="leaveGroupButton" class="leave-group" onclick="leaveGroup()">🚪 مغادرة المجموعة</button><button id="audioCallButton" onclick="startCall('audio')" disabled>📞 صوت</button><button id="videoCallButton" onclick="startCall('video')" disabled>📹 فيديو</button><button id="groupAudioButton" onclick="joinGroupCall('audio')" disabled>👥 صوت جماعي</button><button id="groupVideoButton" onclick="joinGroupCall('video')" disabled>👥 فيديو جماعي</button></div></div>
+<div class="call-panel" id="callPanel"><div class="call-status" id="callStatus">المكالمة</div><div class="video-area" id="videoArea"><video id="remoteVideo" autoplay playsinline></video><video id="localVideo" autoplay muted playsinline></video></div>
 <div class="call-actions"><button onclick="toggleMicrophone()">🎙️ كتم/فتح الصوت</button><button onclick="toggleCamera()">📷 تشغيل/إيقاف الكاميرا</button><button id="shareScreenButton" onclick="toggleScreenShare()">🖥️ مشاركة الشاشة</button><button class="end" onclick="endCall()">إنهاء المكالمة</button></div></div>
 <div class="call-panel" id="incomingPanel"><div class="call-status" id="incomingText">اتصال وارد</div><div class="call-actions"><button class="accept" onclick="acceptCall()">رد</button><button class="reject" onclick="rejectCall()">رفض</button></div></div>
 <div class="chat-content" id="chatContent"><div class="welcome">💙 أهلاً بك في ChatPro<br><br>اختر مستخدماً أو مجموعة لبدء الدردشة</div></div>
@@ -194,6 +194,7 @@ PAGE = r"""
 <script>
 const currentUser = {{ current_user|tojson }};
 let selectedFriend="", selectedGroup=null, socket=null, peerConnection=null, localStream=null, screenStream=null, screenTrack=null, pendingOffer=null, currentPeer="", currentCallType="audio", queuedCandidates=[];
+let groupCallActive=false, groupCallId=null, groupCallType="audio", groupLocalStream=null, groupScreenStream=null, groupScreenTrack=null, groupPeers={}, groupQueuedIce={};
 document.getElementById("myName").textContent=currentUser;
 const rtcConfig={iceServers:[{urls:"stun:stun.l.google.com:19302"}]};
 
@@ -212,6 +213,18 @@ function connectCalls(){
  socket.on("call_ice",async data=>{if(data.from!==currentPeer)return;if(peerConnection&&peerConnection.remoteDescription){try{await peerConnection.addIceCandidate(data.candidate);}catch(e){console.error(e);}}else queuedCandidates.push(data.candidate);});
  socket.on("call_rejected",data=>{if(data.from===currentPeer){alert("تم رفض المكالمة");cleanupCall();}});
  socket.on("call_hangup",data=>{if(data.from===currentPeer){alert("أنهى الطرف الآخر المكالمة");cleanupCall();}});
+ socket.on("group_call_peers",async data=>{
+  if(!groupCallActive||Number(data.group_id)!==Number(groupCallId))return;
+  for(const name of data.peers||[])if(name!==currentUser)await createGroupOffer(name);
+  updateGroupCallStatus();
+ });
+ socket.on("group_call_user_joined",data=>{
+  if(!groupCallActive||Number(data.group_id)!==Number(groupCallId)||data.username===currentUser)return;
+  updateGroupCallStatus();
+ });
+ socket.on("group_call_signal",async data=>{if(!groupCallActive||Number(data.group_id)!==Number(groupCallId)||data.from===currentUser)return;await handleGroupSignal(data);});
+ socket.on("group_call_user_left",data=>{if(Number(data.group_id)!==Number(groupCallId))return;removeGroupPeer(data.username);updateGroupCallStatus();});
+ socket.on("group_call_error",data=>{alert(data.error||"تعذر الانضمام للمكالمة الجماعية");cleanupGroupCall(false);});
 }
 async function createPeerConnection(){
  peerConnection=new RTCPeerConnection(rtcConfig);
@@ -245,9 +258,10 @@ async function acceptCall(){
 }
 async function applyQueuedCandidates(){if(!peerConnection||!peerConnection.remoteDescription)return;for(const c of queuedCandidates){try{await peerConnection.addIceCandidate(c);}catch(e){console.error(e);}}queuedCandidates=[];}
 function rejectCall(){if(socket&&currentPeer)socket.emit("call_reject",{to:currentPeer});pendingOffer=null;currentPeer="";document.getElementById("incomingPanel").style.display="none";}
-function toggleMicrophone(){if(localStream)localStream.getAudioTracks().forEach(t=>t.enabled=!t.enabled);}
-function toggleCamera(){if(localStream)localStream.getVideoTracks().forEach(t=>t.enabled=!t.enabled);}
+function toggleMicrophone(){const stream=groupCallActive?groupLocalStream:localStream;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!t.enabled);}
+function toggleCamera(){const stream=groupCallActive?groupLocalStream:localStream;if(stream)stream.getVideoTracks().forEach(t=>t.enabled=!t.enabled);}
 async function toggleScreenShare(){
+ if(groupCallActive){await toggleGroupScreenShare();return;}
  if(!peerConnection||currentCallType!=="video")return alert("مشاركة الشاشة متاحة أثناء مكالمة الفيديو فقط.");
  if(screenStream){stopScreenShare();return;}
  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia)return alert("متصفحك لا يدعم مشاركة الشاشة.");
@@ -271,11 +285,63 @@ async function stopScreenShare(){
  document.getElementById("localVideo").srcObject=localStream;
  document.getElementById("shareScreenButton").textContent="🖥️ مشاركة الشاشة";
 }
-function endCall(){if(socket&&currentPeer)socket.emit("call_hangup",{to:currentPeer});cleanupCall();}
+function endCall(){if(groupCallActive){leaveGroupCall();return;}if(socket&&currentPeer)socket.emit("call_hangup",{to:currentPeer});cleanupCall();}
 function cleanupCall(){if(screenStream){screenStream.getTracks().forEach(t=>t.stop());screenStream=null;screenTrack=null;}document.getElementById("shareScreenButton").textContent="🖥️ مشاركة الشاشة";if(peerConnection){peerConnection.close();peerConnection=null;}if(localStream){localStream.getTracks().forEach(t=>t.stop());localStream=null;}
  document.getElementById("localVideo").srcObject=null;document.getElementById("remoteVideo").srcObject=null;document.getElementById("callPanel").style.display="none";document.getElementById("incomingPanel").style.display="none";
  document.getElementById("localVideo").style.display="block";document.getElementById("remoteVideo").style.display="block";pendingOffer=null;currentPeer="";queuedCandidates=[];}
 
+
+function groupVideoElement(username){
+ let el=document.getElementById("group-video-"+CSS.escape(username));
+ if(!el){const wrap=document.createElement("div");wrap.style.cssText="display:flex;flex-direction:column;align-items:center;gap:4px";const v=document.createElement("video");v.id="group-video-"+username;v.autoplay=true;v.playsInline=true;v.style.cssText="width:min(42vw,260px);min-width:120px;max-height:200px;background:#000;border-radius:12px";const label=document.createElement("div");label.textContent=username;label.style.color="#d9eaff";wrap.append(v,label);document.getElementById("videoArea").appendChild(wrap);el=v;}return el;
+}
+async function joinGroupCall(type){
+ if(!selectedGroup)return alert("افتح مجموعة أولاً.");if(!socket||!socket.connected)return alert("اتصال المكالمات غير جاهز. حدّث الصفحة.");if(groupCallActive)return alert("أنت بالفعل داخل مكالمة المجموعة.");
+ try{
+  groupCallId=selectedGroup.id;groupCallType=type;groupCallActive=true;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("يلزم فتح الموقع عبر HTTPS والسماح بالميكروفون.");
+  groupLocalStream=await navigator.mediaDevices.getUserMedia({audio:true,video:type==="video"});
+  document.getElementById("callPanel").style.display="block";document.getElementById("incomingPanel").style.display="none";
+  document.getElementById("remoteVideo").style.display="none";document.getElementById("localVideo").style.display=type==="video"?"block":"none";document.getElementById("localVideo").srcObject=groupLocalStream;
+  document.getElementById("callStatus").textContent="جارٍ الانضمام للمكالمة الجماعية...";
+  socket.emit("group_call_join",{group_id:groupCallId,call_type:type});
+ }catch(e){cleanupGroupCall(false);alert("تعذر بدء المكالمة الجماعية: "+e.message);}
+}
+async function createGroupOffer(username){
+ if(groupPeers[username]||!groupCallActive)return;
+ const pc=new RTCPeerConnection(rtcConfig);groupPeers[username]=pc;
+ groupLocalStream.getTracks().forEach(t=>pc.addTrack((groupScreenTrack && t.kind==="video")?groupScreenTrack:t,groupLocalStream));
+ pc.onicecandidate=e=>{if(e.candidate)socket.emit("group_call_signal",{group_id:groupCallId,to:username,kind:"ice",candidate:e.candidate});};
+ pc.ontrack=e=>{const v=groupVideoElement(username);v.srcObject=e.streams[0];v.style.display=groupCallType==="video"?"block":"none";};
+ pc.onconnectionstatechange=()=>{if(pc.connectionState==="failed")console.warn("Group peer connection failed:",username);};
+ const offer=await pc.createOffer();await pc.setLocalDescription(offer);socket.emit("group_call_signal",{group_id:groupCallId,to:username,kind:"offer",description:pc.localDescription});
+}
+async function handleGroupSignal(data){
+ let pc=groupPeers[data.from];
+ if(data.kind==="offer"){
+  if(!pc){pc=new RTCPeerConnection(rtcConfig);groupPeers[data.from]=pc;groupLocalStream.getTracks().forEach(t=>pc.addTrack((groupScreenTrack && t.kind==="video")?groupScreenTrack:t,groupLocalStream));
+   pc.onicecandidate=e=>{if(e.candidate)socket.emit("group_call_signal",{group_id:groupCallId,to:data.from,kind:"ice",candidate:e.candidate});};
+   pc.ontrack=e=>{const v=groupVideoElement(data.from);v.srcObject=e.streams[0];v.style.display=groupCallType==="video"?"block":"none";};}
+  await pc.setRemoteDescription(data.description);const answer=await pc.createAnswer();await pc.setLocalDescription(answer);socket.emit("group_call_signal",{group_id:groupCallId,to:data.from,kind:"answer",description:pc.localDescription});
+  for(const c of groupQueuedIce[data.from]||[])try{await pc.addIceCandidate(c);}catch(e){}delete groupQueuedIce[data.from];
+ }else if(data.kind==="answer"&&pc){await pc.setRemoteDescription(data.description);for(const c of groupQueuedIce[data.from]||[])try{await pc.addIceCandidate(c);}catch(e){}delete groupQueuedIce[data.from];}
+ else if(data.kind==="ice") {if(pc&&pc.remoteDescription){try{await pc.addIceCandidate(data.candidate);}catch(e){console.warn(e);}}else{(groupQueuedIce[data.from]||(groupQueuedIce[data.from]=[])).push(data.candidate);}}
+ updateGroupCallStatus();
+}
+function removeGroupPeer(username){if(groupPeers[username]){groupPeers[username].close();delete groupPeers[username];}const v=document.getElementById("group-video-"+username);if(v&&v.parentElement)v.parentElement.remove();delete groupQueuedIce[username];}
+function updateGroupCallStatus(){const count=Object.keys(groupPeers).length+1;document.getElementById("callStatus").textContent="مكالمة جماعية • "+count+" مشاركين (الحد الأقصى 5)";}
+async function toggleGroupScreenShare(){
+ if(!groupCallActive||groupCallType!=="video")return alert("مشاركة الشاشة متاحة في مكالمة الفيديو الجماعية فقط.");
+ if(groupScreenStream){await stopGroupScreenShare();return;}
+ try{groupScreenStream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});groupScreenTrack=groupScreenStream.getVideoTracks()[0];
+  for(const pc of Object.values(groupPeers)){const sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");if(sender)await sender.replaceTrack(groupScreenTrack);}
+  document.getElementById("localVideo").srcObject=groupScreenStream;document.getElementById("shareScreenButton").textContent="⏹️ إيقاف مشاركة الشاشة";groupScreenTrack.onended=()=>stopGroupScreenShare();
+ }catch(e){alert("تعذرت مشاركة الشاشة: "+e.message);await stopGroupScreenShare();}
+}
+async function stopGroupScreenShare(){if(!groupScreenStream)return;for(const pc of Object.values(groupPeers)){const sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");const cam=groupLocalStream&&groupLocalStream.getVideoTracks()[0];if(sender)try{await sender.replaceTrack(cam||null);}catch(e){}}
+ groupScreenStream.getTracks().forEach(t=>t.stop());groupScreenStream=null;groupScreenTrack=null;document.getElementById("localVideo").srcObject=groupLocalStream;document.getElementById("shareScreenButton").textContent="🖥️ مشاركة الشاشة";}
+function cleanupGroupCall(notify=true){if(notify&&socket&&groupCallActive)socket.emit("group_call_leave",{group_id:groupCallId});if(groupScreenStream)groupScreenStream.getTracks().forEach(t=>t.stop());groupScreenStream=null;groupScreenTrack=null;Object.values(groupPeers).forEach(pc=>pc.close());groupPeers={};groupQueuedIce={};if(groupLocalStream)groupLocalStream.getTracks().forEach(t=>t.stop());groupLocalStream=null;groupCallActive=false;groupCallId=null;document.querySelectorAll('[id^="group-video-"]').forEach(v=>{if(v.parentElement)v.parentElement.remove();});document.getElementById("localVideo").srcObject=null;document.getElementById("callPanel").style.display="none";document.getElementById("shareScreenButton").textContent="🖥️ مشاركة الشاشة";}
+function leaveGroupCall(){cleanupGroupCall(true);}
 async function loadFriends(){
  const box=document.getElementById("friends");
  try{const r=await fetch("/users");if(!r.ok)throw new Error("not logged in");const users=await r.json();box.replaceChildren();
@@ -287,7 +353,9 @@ async function loadFriends(){
  }catch(e){box.textContent="تعذر تحميل المستخدمين";}
 }
 function openChat(name,item){
+ if(groupCallActive)leaveGroupCall();
  selectedFriend=name;selectedGroup=null;
+ document.getElementById("groupAudioButton").disabled=true;document.getElementById("groupVideoButton").disabled=true;
  document.getElementById("leaveGroupButton").style.display="none";
  document.getElementById("manageGroupButton").style.display="none";
  document.querySelectorAll(".friend").forEach(f=>f.classList.remove("active"));item.classList.add("active");
@@ -334,17 +402,20 @@ async function loadGroups(){
  }catch(e){box.textContent="تعذر تحميل المجموعات";}
 }
 function openGroup(group,item){
+ if(groupCallActive && groupCallId!==group.id)leaveGroupCall();
  selectedGroup=group;selectedFriend="";
+ document.getElementById("groupAudioButton").disabled=false;document.getElementById("groupVideoButton").disabled=false;
  document.getElementById("leaveGroupButton").style.display="inline-block";
  document.getElementById("manageGroupButton").style.display=(group.created_by===currentUser)?"inline-block":"none";
  document.querySelectorAll(".friend").forEach(f=>f.classList.remove("active"));item.classList.add("active");
  document.getElementById("chatHeader").textContent="👥 "+group.name+" • "+group.member_count+" أعضاء";
  document.getElementById("messageInput").disabled=false;document.getElementById("sendButton").disabled=false;
- document.getElementById("audioCallButton").disabled=true;document.getElementById("videoCallButton").disabled=true;
+ document.getElementById("audioCallButton").disabled=true;document.getElementById("videoCallButton").disabled=true;document.getElementById("groupAudioButton").disabled=false;document.getElementById("groupVideoButton").disabled=false;
  loadGroupMessages();
 }
 async function leaveGroup(){
  if(!selectedGroup)return;
+ if(groupCallActive && Number(groupCallId)===Number(selectedGroup.id))leaveGroupCall();
  const groupId=selectedGroup.id;
  const groupName=selectedGroup.name;
  if(!confirm("هل تريد مغادرة مجموعة «"+groupName+"»؟ لن تتمكن من رؤية رسائلها بعد المغادرة إلا إذا أُضيفت مجدداً."))return;
@@ -734,6 +805,20 @@ def socket_user():
     return session.get("username")
 
 
+@socketio.on("disconnect")
+def socket_disconnect(reason=None):
+    username = socket_user()
+    if not username:
+        return
+    for group_id, members in list(group_call_members.items()):
+        if username in members:
+            members.discard(username)
+            socketio.emit("group_call_user_left", {"group_id": group_id, "username": username}, room=f"group-call-{group_id}")
+            if not members:
+                group_call_members.pop(group_id, None)
+                group_call_types.pop(group_id, None)
+
+
 @socketio.on("connect")
 def socket_connect(auth=None):
     username = socket_user()
@@ -798,6 +883,73 @@ def call_hangup(data):
     target = str(data.get("to", "")).strip()
     if caller and valid_target(target, caller):
         emit("call_hangup", {"from": caller}, room=target)
+
+
+# Group-call signaling: mesh WebRTC is suitable for small groups (up to five).
+group_call_members = {}
+group_call_types = {}
+
+
+def is_group_member(group_id, username):
+    with get_db() as db:
+        return db.execute("SELECT 1 FROM group_members WHERE group_id=%s AND username=%s", (group_id, username)).fetchone() is not None
+
+
+@socketio.on("group_call_join")
+def group_call_join(data):
+    username = socket_user()
+    data = data or {}
+    try:
+        group_id = int(data.get("group_id"))
+    except (TypeError, ValueError):
+        return emit("group_call_error", {"error": "رقم المجموعة غير صحيح."})
+    if not username or not is_group_member(group_id, username):
+        return emit("group_call_error", {"error": "يجب أن تكون عضواً في المجموعة للانضمام."})
+    members = group_call_members.setdefault(group_id, set())
+    call_type = "video" if data.get("call_type") == "video" else "audio"
+    if members and group_call_types.get(group_id, call_type) != call_type:
+        return emit("group_call_error", {"error": "المكالمة الحالية من نوع مختلف. يجب أن ينضم الجميع إلى نفس النوع."})
+    if username not in members and len(members) >= 5:
+        return emit("group_call_error", {"error": "المكالمة ممتلئة. الحد الأقصى خمسة أشخاص."})
+    peers = list(members - {username})
+    members.add(username)
+    group_call_types[group_id] = call_type
+    emit("group_call_peers", {"group_id": group_id, "peers": peers})
+    socketio.emit("group_call_user_joined", {"group_id": group_id, "username": username}, room=f"group-call-{group_id}", include_self=False)
+    join_room(f"group-call-{group_id}")
+
+
+@socketio.on("group_call_signal")
+def group_call_signal(data):
+    username = socket_user()
+    data = data or {}
+    try:
+        group_id = int(data.get("group_id"))
+    except (TypeError, ValueError):
+        return
+    target = str(data.get("to", "")).strip()
+    if not username or username not in group_call_members.get(group_id, set()) or target not in group_call_members.get(group_id, set()):
+        return
+    if not is_group_member(group_id, username) or not is_group_member(group_id, target):
+        return
+    socketio.emit("group_call_signal", {"group_id": group_id, "from": username, "kind": data.get("kind"), "description": data.get("description"), "candidate": data.get("candidate")}, room=target)
+
+
+@socketio.on("group_call_leave")
+def group_call_leave(data):
+    username = socket_user()
+    data = data or {}
+    try:
+        group_id = int(data.get("group_id"))
+    except (TypeError, ValueError):
+        return
+    members = group_call_members.get(group_id, set())
+    if username in members:
+        members.discard(username)
+        socketio.emit("group_call_user_left", {"group_id": group_id, "username": username}, room=f"group-call-{group_id}")
+    if not members:
+        group_call_members.pop(group_id, None)
+        group_call_types.pop(group_id, None)
 
 
 # Create tables when the application starts.
