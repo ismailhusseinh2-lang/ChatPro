@@ -446,7 +446,6 @@ async function loadFriends(){
     }
 }
 
-}
 function openChat(name,item){
  if(groupCallActive)leaveGroupCall();
  selectedFriend=name;selectedGroup=null;
