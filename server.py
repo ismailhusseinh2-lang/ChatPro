@@ -212,7 +212,13 @@ PAGE = r"""
 @media(max-width:650px){.sidebar{width:112px;min-width:112px}.logo{font-size:17px;padding:15px 5px;text-align:center}.profile{font-size:11px;padding:10px 5px;overflow-wrap:anywhere;flex-direction:column}.friend{flex-direction:column;padding:10px 4px;text-align:center}.friend-name{font-size:11px}.section-title{font-size:11px;padding:10px 4px}.new-group{font-size:10px;padding:8px 3px;margin:5px}.chat-header{font-size:14px;padding:10px;flex-wrap:wrap}.call-buttons button{padding:8px;font-size:11px}.message{max-width:90%}.input-area{padding:8px}.input-area button{padding:0 14px}}
 </style></head><body><div class="app">
 <aside class="sidebar"><div class="logo">💬 ChatPro</div>
-<div class="profile"><span>حسابك: <strong id="myName"></strong></span><a href="/logout">تسجيل الخروج</a></div>
+<div class="profile">
+<span>حسابك: <strong id="myName"></strong></span>
+<span id="adminLink" style="display:none">
+<a href="/admin">🛡️ لوحة الإدارة</a>
+</span>
+<a href="/logout">تسجيل الخروج</a>
+</div>
 <button class="new-group" onclick="showGroupModal()">＋ إنشاء مجموعة</button>
 <div class="section-title">👥 المستخدمون</div><div class="friends" id="friends">جاري تحميل المستخدمين...</div>
 <div class="section-title">👨‍👩‍👧‍👦 المجموعات</div><div class="friends" id="groups">لا توجد مجموعات</div>
@@ -237,7 +243,11 @@ PAGE = r"""
 const currentUser = {{ current_user|tojson }};
 let selectedFriend="", selectedGroup=null, socket=null, peerConnection=null, localStream=null, screenStream=null, screenTrack=null, pendingOffer=null, currentPeer="", currentCallType="audio", queuedCandidates=[];
 let groupCallActive=false, groupCallId=null, groupCallType="audio", groupLocalStream=null, groupScreenStream=null, groupScreenTrack=null, groupPeers={}, groupQueuedIce={};
-document.getElementById("myName").textContent=currentUser;
+documedocument.getElementById("myName").textContent=currentUser;
+
+if (currentUser === "ismail") {
+    document.getElementById("adminLink").style.display = "inline";
+}
 const rtcConfig={iceServers:[{urls:"stun:stun.l.google.com:19302"}]};
 
 function connectCalls(){
