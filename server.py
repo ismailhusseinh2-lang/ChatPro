@@ -394,7 +394,49 @@ async function toggleGroupScreenShare(){
   document.getElementById("localVideo").srcObject=groupScreenStream;document.getElementById("shareScreenButton").textContent="⏹️ إيقاف مشاركة الشاشة";groupScreenTrack.onended=()=>stopGroupScreenShare();
  }catch(e){alert("تعذرت مشاركة الشاشة: "+e.message);await stopGroupScreenShare();}
 }
+function cleanupGroupCall(notifyServer = true) {
+    const id = groupCallId;
 
+    if (notifyServer && socket && id !== null) {
+        socket.emit("group_call_leave", {group_id: id});
+    }
+
+    Object.keys(groupPeers).forEach(username => {
+        removeGroupPeer(username);
+    });
+
+    if (groupScreenStream) {
+        groupScreenStream.getTracks().forEach(track => track.stop());
+        groupScreenStream = null;
+        groupScreenTrack = null;
+    }
+
+    if (groupLocalStream) {
+        groupLocalStream.getTracks().forEach(track => track.stop());
+        groupLocalStream = null;
+    }
+
+    const local = document.getElementById("localVideo");
+    if (local) local.srcObject = null;
+
+    const remote = document.getElementById("remoteVideo");
+    if (remote) remote.srcObject = null;
+
+    const panel = document.getElementById("callPanel");
+    if (panel) panel.style.display = "none";
+
+    const share = document.getElementById("shareScreenButton");
+    if (share) share.textContent = "🖥️ مشاركة الشاشة";
+
+    groupCallActive = false;
+    groupCallId = null;
+    groupCallType = "audio";
+    groupQueuedIce = {};
+}
+
+function leaveGroupCall() {
+    cleanupGroupCall(true);
+}
 async function loadFriends(){
     const box = document.getElementById("friends");
 
