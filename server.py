@@ -394,19 +394,58 @@ async function toggleGroupScreenShare(){
   document.getElementById("localVideo").srcObject=groupScreenStream;document.getElementById("shareScreenButton").textContent="⏹️ إيقاف مشاركة الشاشة";groupScreenTrack.onended=()=>stopGroupScreenShare();
  }catch(e){alert("تعذرت مشاركة الشاشة: "+e.message);await stopGroupScreenShare();}
 }
-async function stopGroupScreenShare(){if(!groupScreenStream)return;for(const pc of Object.values(groupPeers)){const sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");const cam=groupLocalStream&&groupLocalStream.getVideoTracks()[0];if(sender)try{await sender.replaceTrack(cam||null);}catch(e){}}
- groupScreenStream.getTracks().forEach(t=>t.stop());groupScreenStream=null;groupScreenTrack=null;document.getElementById("localVideo").srcObject=groupLocalStream;document.getElementById("shareScreenButton").textContent="🖥️ مشاركة الشاشة";}
-function cleanupGroupCall(notify=true){if(notify&&socket&&groupCallActive)socket.emit("group_call_leave",{group_id:groupCallId});if(groupScreenStream)groupScreenStream.getTracks().forEach(t=>t.stop());groupScreenStream=null;groupScreenTrack=null;Object.values(groupPeers).forEach(pc=>pc.close());groupPeers={};groupQueuedIce={};if(groupLocalStream)groupLocalStream.getTracks().forEach(t=>t.stop());groupLocalStream=null;groupCallActive=false;groupCallId=null;document.querySelectorAll('[id^="group-video-"]').forEach(v=>{if(v.parentElement)v.parentElement.remove();});document.getElementById("localVideo").srcObject=null;document.getElementById("callPanel").style.display="none";document.getElementById("shareScreenButton").textContent="🖥️ مشاركة الشاشة";}
-function leaveGroupCall(){cleanupGroupCall(true);}
+
 async function loadFriends(){
- const box=document.getElementById("friends");
- try{const r=await fetch("/users");if(!r.ok)throw new Error("not logged in");const users=await r.json();box.replaceChildren();
- users.filter(n=>n!==currentUser).forEach(name=>{const item=document.createElement("div");item.className="friend";
- const avatar=document.createElement("div");avatar.className="avatar";avatar.textContent="👤";
- const label=document.createElement("div");label.className="friend-name";label.textContent=name;
- item.append(avatar,label);item.onclick=()=>openChat(name,item);box.appendChild(item);});
- if(!box.children.length)box.textContent="لا يوجد مستخدمون آخرون";
- }catch(e){box.textContent="تعذر تحميل المستخدمين";}
+    const box = document.getElementById("friends");
+
+    if (!box) return;
+
+    box.textContent = "جاري تحميل المستخدمين...";
+
+    try {
+        const r = await fetch("/users", {
+            credentials: "same-origin",
+            cache: "no-store"
+        });
+
+        if (!r.ok) {
+            throw new Error("تعذر جلب المستخدمين: " + r.status);
+        }
+
+        const users = await r.json();
+
+        box.replaceChildren();
+
+        users
+            .filter(name => name !== currentUser)
+            .forEach(name => {
+                const item = document.createElement("div");
+                item.className = "friend";
+
+                const avatar = document.createElement("div");
+                avatar.className = "avatar";
+                avatar.textContent = "👤";
+
+                const label = document.createElement("div");
+                label.className = "friend-name";
+                label.textContent = name;
+
+                item.append(avatar, label);
+                item.onclick = () => openChat(name, item);
+
+                box.appendChild(item);
+            });
+
+        if (!box.children.length) {
+            box.textContent = "لا يوجد مستخدمون آخرون";
+        }
+
+    } catch (e) {
+        console.error("loadFriends error:", e);
+        box.textContent = "تعذر تحميل المستخدمين";
+    }
+}
+
 }
 function openChat(name,item){
  if(groupCallActive)leaveGroupCall();
