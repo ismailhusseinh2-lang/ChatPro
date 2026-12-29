@@ -243,7 +243,7 @@ PAGE = r"""
 const currentUser = {{ current_user|tojson }};
 let selectedFriend="", selectedGroup=null, socket=null, peerConnection=null, localStream=null, screenStream=null, screenTrack=null, pendingOffer=null, currentPeer="", currentCallType="audio", queuedCandidates=[];
 let groupCallActive=false, groupCallId=null, groupCallType="audio", groupLocalStream=null, groupScreenStream=null, groupScreenTrack=null, groupPeers={}, groupQueuedIce={};
-documedocument.getElementById("myName").textContent=currentUser;
+document.getElementById("myName").textContent=currentUser;
 
 if (currentUser === "ismail") {
     document.getElementById("adminLink").style.display = "inline";
